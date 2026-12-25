@@ -28,6 +28,8 @@ jobs:
           node-version: 22
 
       - name: 수집
+        id: fetch
+        continue-on-error: true
         env:
           DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
           TZ: Asia/Seoul
@@ -36,6 +38,9 @@ jobs:
       # 신선도는 커밋 로그가 아니라 파일 안의 값으로 판단한다.
       # 스크립트가 "성공"했는데 내용이 비거나 옛날 것일 수 있다.
       - name: 산출물 검증
+        id: check
+        if: steps.fetch.outcome == 'success'
+        continue-on-error: true
         env:
           TZ: Asia/Seoul
         run: |
@@ -51,6 +56,7 @@ jobs:
           "
 
       - name: 커밋
+        if: steps.check.outcome == 'success'
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
@@ -61,3 +67,14 @@ jobs:
             git commit -m "chore: 날씨 예보 갱신"
             git push
           fi
+
+      # 한 번 못 받은 것은 다음 실행이 메운다. 커밋된 값이 24시간 넘게 낡았을 때만 실패로 알린다(예보는 24시간치만 담긴다).
+      - name: 오래 멈췄을 때만 실패
+        if: steps.check.outcome != 'success'
+        run: |
+          git show HEAD:src/data/weather.json | node -e "
+            const t = Date.parse(JSON.parse(require('fs').readFileSync(0, 'utf8')).asOf);
+            const h = (Date.now() - t) / 3600000;
+            if (!(h < 24)) { console.log('::error::날씨 예보가 ' + h.toFixed(1) + '시간째 갱신되지 않음'); process.exit(1); }
+            console.log('::warning::이번 수집은 실패, 커밋된 값은 ' + h.toFixed(1) + '시간 전 것');
+          "
